@@ -6,22 +6,22 @@
     <template v-else>
       <header class="sc-cabecera">
         <div>
-          <p class="sc-eyebrow">Subcontratista · {{ obraNombre }}</p>
+          <p class="sc-eyebrow">{{ casaCentral ? "Contratista" : "Subcontratista" }} · {{ obraNombre }}</p>
           <h2 class="sc-titulo">
             {{ sub.subcontratista }}
             <span class="sc-chip" :class="`sc-chip-${sub.estado}`">{{ ESTADOS[sub.estado] }}</span>
           </h2>
           <p class="sc-bajada">
-            <span v-if="sub.numero_oc">OC N° {{ sub.numero_oc }} · </span>
+            <span v-if="sub.numero_oc && !casaCentral">OC N° {{ sub.numero_oc }} · </span>
             <span v-if="sub.cuit">CUIT {{ sub.cuit }} · </span>
             certificación {{ sub.periodicidad }}
             <span v-if="sub.fecha_inicio"> · trabaja desde el {{ fecha(sub.fecha_inicio) }}</span>
           </p>
         </div>
         <div class="sc-acciones">
-          <button class="sc-btn sc-btn-sec" @click="$router.push({ name: 'SubcontratosObra', params: { obraId } })">← Subcontratistas</button>
+          <button class="sc-btn sc-btn-sec" @click="$router.push({ name: 'SubcontratosObra', params: { obraId } })">← {{ casaCentral ? "Contratistas" : "Subcontratistas" }}</button>
           <template v-if="authStore.canModify">
-            <button class="sc-btn sc-btn-sec" @click="ir('EditarSubcontrato')">Orden de compra</button>
+            <button class="sc-btn sc-btn-sec" @click="ir('EditarSubcontrato')">{{ casaCentral ? "Datos del contratista" : "Orden de compra" }}</button>
             <button v-if="sub.estado !== 'anulado'" class="sc-btn sc-btn-primario" @click="ir('NuevoCertificadoSub')">➕ Nuevo certificado</button>
           </template>
         </div>
@@ -36,6 +36,13 @@
 
       <!-- Estadísticas: sin plan de trabajo, el avance se mide contra lo acordado -->
       <section class="sc-tiles">
+        <!-- En casa central no hay presupuesto: lo que se certificó, lo que se pagó. -->
+        <div v-if="casaCentral" class="sc-tile">
+          <span class="sc-tile-label">Certificado</span>
+          <span class="sc-tile-valor">{{ monto(t.certificado) }}</span>
+          <span class="sc-tile-sub">{{ t.certificados }} certificado(s)</span>
+        </div>
+        <template v-if="!casaCentral">
         <div class="sc-tile">
           <span class="sc-tile-label">Acordado</span>
           <span class="sc-tile-valor">{{ monto(t.contrato) }}</span>
@@ -65,6 +72,7 @@
           <span class="sc-tile-valor">{{ monto(t.nuevo) }}</span>
           <span class="sc-tile-sub">{{ t.renglones_nuevos }} rubro(s) que no estaban</span>
         </div>
+        </template>
         <!-- "Neto pagado" era lo certificado menos los descuentos, no lo que
              se pagó: ahora lo pagado sale de los pagos registrados. -->
         <div class="sc-tile">
@@ -85,13 +93,36 @@
       </section>
 
       <!-- Avance por certificado -->
-      <section class="sc-panel" v-if="resumen.curva.length">
+      <section class="sc-panel" v-if="resumen.curva.length && !casaCentral">
         <h3 class="sc-panel-titulo">Avance por certificado</h3>
         <div class="grafico"><canvas ref="grafico"></canvas></div>
       </section>
 
+      <!-- Casa central: lo que hizo, certificado por certificado. -->
+      <section v-if="casaCentral" class="sc-panel">
+        <h3 class="sc-panel-titulo">Trabajos certificados</h3>
+        <div v-if="!trabajos.length" class="sc-vacio">Todavía no hay certificados.</div>
+        <div v-else class="sc-tabla-wrap">
+          <table class="sc-tabla">
+            <thead>
+              <tr><th>Certificado</th><th>Trabajo</th><th>Un.</th><th class="num">Cantidad</th><th class="num">P. unit.</th><th class="num">Importe</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="w in trabajos" :key="w.id">
+                <td>N° {{ w.certificado }}</td>
+                <td class="desc">{{ w.descripcion }}</td>
+                <td>{{ w.unidad }}</td>
+                <td class="num">{{ num(w.cantidad, 4) }}</td>
+                <td class="num">{{ monto(w.precio_unitario) }}</td>
+                <td class="num">{{ monto(w.importe) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- Por ítem -->
-      <section class="sc-panel">
+      <section v-if="!casaCentral" class="sc-panel">
         <h3 class="sc-panel-titulo">Por ítem</h3>
         <div class="sc-tabla-wrap">
           <table class="sc-tabla">
@@ -133,7 +164,7 @@
       </section>
 
       <!-- Actualizaciones de precio del contrato -->
-      <section class="sc-panel">
+      <section v-if="!casaCentral" class="sc-panel">
         <h3 class="sc-panel-titulo">
           Actualizaciones de precio
           <button v-if="authStore.canModify && sub.estado !== 'anulado'" class="sc-btn sc-btn-sec sc-btn-mini" @click="ir('NuevaActualizacionSub')">
@@ -170,7 +201,7 @@
         <div v-else class="sc-tabla-wrap">
           <table class="sc-tabla">
             <thead>
-              <tr><th>N°</th><th>Período</th><th class="num">Certificado</th><th class="num">Descuentos</th><th class="num">A pagar</th><th class="num">Pagado</th><th class="num">Avance acum.</th><th></th></tr>
+              <tr><th>N°</th><th>Período</th><th class="num">Certificado</th><th class="num">Descuentos</th><th class="num">A pagar</th><th class="num">Pagado</th><th v-if="!casaCentral" class="num">Avance acum.</th><th></th></tr>
             </thead>
             <tbody>
               <tr v-for="c in [...certificados].reverse()" :key="c.id" class="clickable" :class="{ 'fila-anulada': c.anulado }" @click="verCert(c)">
@@ -185,7 +216,7 @@
                     <span v-if="c.a_pagar > 0.005 && c.pagado < c.a_pagar - 0.005" class="sc-chip sc-chip-de_mas">falta {{ monto(c.a_pagar - c.pagado) }}</span>
                   </template>
                 </td>
-                <td class="num">{{ c.anulado ? "" : pct(c.avance_acumulado) }}</td>
+                <td v-if="!casaCentral" class="num">{{ c.anulado ? "" : pct(c.avance_acumulado) }}</td>
                 <td><span v-if="c.id === ultimoId" class="sc-chip sc-chip-vigente">último</span></td>
               </tr>
             </tbody>
@@ -256,12 +287,25 @@ export default {
       cargando: true, error: "", obraNombre: "",
       sub: {}, items: [], resumen: { totales: {}, items: [], curva: [] },
       certificados: [], actualizaciones: [], ultimoId: null, grafico: null, ESTADOS,
-      pagos: [], formPago: false, pagoEditando: null,
+      pagos: [], formPago: false, pagoEditando: null, casaCentral: false,
     };
   },
   computed: {
     t() { return this.resumen.totales || {}; },
     puedePagar() { return this.authStore.canModify && this.sub.estado !== "anulado"; },
+    // Casa central: cada ítem nació en un certificado, con lo que se hizo.
+    trabajos() {
+      if (!this.casaCentral) return [];
+      const numero = new Map(this.certificados.map((c) => [c.id, c.numero]));
+      return this.items
+        .filter((it) => it.creado_en_certificado_id && numero.has(it.creado_en_certificado_id))
+        .map((it) => ({
+          id: it.id, certificado: numero.get(it.creado_en_certificado_id), descripcion: it.descripcion, unidad: it.unidad,
+          cantidad: Number(it.cantidad), precio_unitario: Number(it.precio_unitario),
+          importe: Math.round(Number(it.cantidad) * Number(it.precio_unitario) * 100) / 100,
+        }))
+        .sort((a, b) => b.certificado - a.certificado);
+    },
     secciones() {
       // Lo de más calculado (renglón virtual) va junto a los adicionales, no
       // debajo de su rubro: así se ve todo lo extra en un solo lugar.
@@ -307,6 +351,7 @@ export default {
           sub: det.data.subcontrato, items: det.data.items, resumen: det.data.resumen,
           certificados: det.data.certificados, ultimoId: det.data.ultimo_certificado_id,
           actualizaciones: det.data.actualizaciones || [], pagos: det.data.pagos || [],
+          casaCentral: !!det.data.casa_central,
         });
       } catch (e) {
         this.error = e.response?.data?.message || "No se pudo cargar el subcontrato.";

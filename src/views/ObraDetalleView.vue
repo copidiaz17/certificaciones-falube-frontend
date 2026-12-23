@@ -318,6 +318,13 @@ export default {
         this.obra = obraRes.data;
         this.itemsPliego = pliegoRes.data;
 
+        // La casa central no tiene pliego, avance ni certificados de obra:
+        // solo contratistas. Se va derecho a ellos.
+        if (this.obra?.es_casa_central) {
+          this.$router.replace({ name: "SubcontratosObra", params: { obraId } });
+          return;
+        }
+
         await this.cargarAvances();
         await this.cargarCurva();
         await this.cargarHistorialCertificaciones();

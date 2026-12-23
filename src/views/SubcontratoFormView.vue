@@ -2,9 +2,16 @@
   <div class="sc-vista">
     <header class="sc-cabecera">
       <div>
-        <p class="sc-eyebrow">Orden de compra</p>
-        <h2 class="sc-titulo">{{ editando ? `Editar OC · ${form.subcontratista}` : "Nueva orden de compra" }}</h2>
-        <p class="sc-bajada">
+        <p class="sc-eyebrow">{{ casaCentral ? "Casa central" : "Orden de compra" }}</p>
+        <h2 class="sc-titulo" v-if="casaCentral">{{ editando ? `Editar contratista · ${form.subcontratista}` : "Nuevo contratista" }}</h2>
+        <h2 class="sc-titulo" v-else>{{ editando ? `Editar OC · ${form.subcontratista}` : "Nueva orden de compra" }}</h2>
+        <!-- En la casa central no hay pliego ni presupuesto: el contratista va
+             solo con sus datos y lo que hace se carga en cada certificado. -->
+        <p v-if="casaCentral" class="sc-bajada">
+          En casa central no hay pliego ni presupuesto: se cargan solo los datos del contratista. Lo que hace
+          se carga en cada certificado, con los ítems del glosario, su cantidad y su precio.
+        </p>
+        <p v-else class="sc-bajada">
           Los ítems salen del pliego de la obra, pero con la cantidad y el precio acordados con el
           subcontratista. También se pueden sumar trabajos que el pliego no tiene. Los adicionales
           dicen de qué clase son: más cantidad de un rubro que ya estaba («mayor cantidad») o un
@@ -19,15 +26,15 @@
     <template v-else>
       <!-- Cabecera -->
       <section class="sc-panel">
-        <h3 class="sc-panel-titulo">Datos del contrato</h3>
+        <h3 class="sc-panel-titulo">{{ casaCentral ? "Datos del contratista" : "Datos del contrato" }}</h3>
         <div class="grilla-campos">
           <div class="sc-campo campo-ancho">
-            <label>Subcontratista *</label>
+            <label>{{ casaCentral ? "Contratista *" : "Subcontratista *" }}</label>
             <input v-model="form.subcontratista" class="sc-input" placeholder="Apellido, Nombre o razón social" />
           </div>
           <div class="sc-campo"><label>CUIT</label><input v-model="form.cuit" class="sc-input" /></div>
-          <div class="sc-campo"><label>N° de OC</label><input v-model="form.numero_oc" class="sc-input" /></div>
-          <div class="sc-campo"><label>Fecha de contrato</label><input type="date" v-model="form.fecha_contrato" class="sc-input" /></div>
+          <div v-if="!casaCentral" class="sc-campo"><label>N° de OC</label><input v-model="form.numero_oc" class="sc-input" /></div>
+          <div v-if="!casaCentral" class="sc-campo"><label>Fecha de contrato</label><input type="date" v-model="form.fecha_contrato" class="sc-input" /></div>
           <div class="sc-campo"><label>Empieza a trabajar</label><input type="date" v-model="form.fecha_inicio" class="sc-input" /></div>
           <div class="sc-campo">
             <label>Se certifica</label>
@@ -52,7 +59,7 @@
       </section>
 
       <!-- Selector del pliego -->
-      <section class="sc-panel">
+      <section v-if="!casaCentral" class="sc-panel">
         <h3 class="sc-panel-titulo">
           Agregar ítems del pliego
           <input v-model="busqueda" class="sc-input buscador" placeholder="Buscar por número o descripción" />
@@ -80,7 +87,7 @@
       </section>
 
       <!-- Ítems de la OC -->
-      <section class="sc-panel">
+      <section v-if="!casaCentral" class="sc-panel">
         <h3 class="sc-panel-titulo">
           Ítems de la orden de compra
           <span class="sc-acciones">
@@ -117,11 +124,11 @@
                   <div v-if="it.origen === 'adicional'" class="adicional-tipo">
                     <select v-model="it.tipo_adicional" class="sc-input" @change="it.tipo_adicional === 'nuevo' && (it.item_origen_id = null)">
                       <option value="nuevo">Adicional · ítem nuevo</option>
-                      <option value="de_mas" :disabled="!rubrosGuardados.length">Adicional · mayor cantidad</option>
+                      <option value="de_mas" :disabled="!ampliables(it).length">Adicional · mayor cantidad</option>
                     </select>
                     <select v-if="it.tipo_adicional === 'de_mas'" v-model="it.item_origen_id" class="sc-input">
                       <option :value="null" disabled>¿Qué rubro amplía?</option>
-                      <option v-for="r in rubrosGuardados" :key="r.id" :value="r.id">{{ r.numero ? r.numero + " · " : "" }}{{ r.descripcion }}</option>
+                      <option v-for="r in ampliables(it)" :key="r.id" :value="r.id">{{ r.numero ? r.numero + " · " : "" }}{{ r.descripcion }}{{ r.origen === "adicional" ? " (ítem nuevo)" : "" }}</option>
                     </select>
                     <span v-if="it.creado_en_certificado_id" class="sc-muted nota">nació en un certificado</span>
                   </div>
@@ -150,7 +157,7 @@
       <div class="sc-acciones final">
         <button class="sc-btn sc-btn-sec" @click="volver">Cancelar</button>
         <button class="sc-btn sc-btn-ok" :disabled="guardando" @click="guardar">
-          {{ guardando ? "Guardando…" : editando ? "Guardar cambios" : "Crear orden de compra" }}
+          {{ guardando ? "Guardando…" : editando ? "Guardar cambios" : casaCentral ? "Crear contratista" : "Crear orden de compra" }}
         </button>
       </div>
     </template>
@@ -173,6 +180,7 @@ export default {
       cargando: true,
       guardando: false,
       error: "",
+      casaCentral: false,
       busqueda: "",
       pliego: [],
       items: [],
@@ -192,15 +200,20 @@ export default {
     totalOriginal() { return this.items.filter((i) => i.origen !== "adicional").reduce((s, i) => s + this.totalDe(i), 0); },
     totalDe_mas() { return this.items.filter((i) => i.origen === "adicional" && i.tipo_adicional === "de_mas").reduce((s, i) => s + this.totalDe(i), 0); },
     totalNuevo() { return this.items.filter((i) => i.origen === "adicional" && i.tipo_adicional !== "de_mas").reduce((s, i) => s + this.totalDe(i), 0); },
-    // Un adicional "de más" agranda un rubro que ya está guardado en la OC.
-    rubrosGuardados() { return this.items.filter((i) => i.id && i.origen !== "adicional"); },
+    // Un adicional "de más" agranda un rubro que ya está guardado en la OC:
+    // uno del contrato o un adicional "ítem nuevo". Antes solo los del contrato,
+    // y una OC hecha toda de ítems nuevos (Isame, Plaza de la Chacarera) no
+    // tenía cómo ampliarlos: se volvían a cargar como ítem nuevo, repetidos.
+    // Una ampliación no se amplía: se amplía el rubro original.
+    rubrosGuardados() { return this.items.filter((i) => i.id && !(i.origen === "adicional" && i.tipo_adicional === "de_mas")); },
   },
   async mounted() {
     try {
-      const pedidos = [api.get(`/obras/${this.obraId}/subcontratos-pliego`)];
+      const pedidos = [api.get(`/obras/${this.obraId}/subcontratos-pliego`), api.get(`/obras/${this.obraId}`)];
       if (this.editando) pedidos.push(api.get(`/obras/${this.obraId}/subcontratos/${this.subId}`));
-      const [pliego, det] = await Promise.all(pedidos);
+      const [pliego, obra, det] = await Promise.all(pedidos);
       this.pliego = pliego.data || [];
+      this.casaCentral = !!obra.data?.es_casa_central;
       if (det) {
         const s = det.data.subcontrato;
         Object.assign(this.form, {
@@ -236,6 +249,7 @@ export default {
         tipo_adicional: origen === "adicional" ? "nuevo" : null, item_origen_id: null,
       });
     },
+    ampliables(it) { return this.rubrosGuardados.filter((r) => r.id !== it.id); },
     quitar(i) { this.items.splice(i, 1); },
     volver() {
       if (this.editando) this.$router.push({ name: "DetalleSubcontrato", params: { obraId: this.obraId, subId: this.subId } });
@@ -243,8 +257,8 @@ export default {
     },
     async guardar() {
       this.error = "";
-      if (!this.form.subcontratista.trim()) { this.error = "Falta el nombre del subcontratista."; return; }
-      if (!this.items.length) { this.error = "La orden de compra tiene que tener al menos un ítem."; return; }
+      if (!this.form.subcontratista.trim()) { this.error = `Falta el nombre del ${this.casaCentral ? "contratista" : "subcontratista"}.`; return; }
+      if (!this.items.length && !this.casaCentral) { this.error = "La orden de compra tiene que tener al menos un ítem."; return; }
       const sinRubro = this.items.find((i) => i.origen === "adicional" && i.tipo_adicional === "de_mas" && !i.item_origen_id);
       if (sinRubro) { this.error = `El adicional "${sinRubro.descripcion || "sin descripción"}" es por mayor cantidad: elegí qué rubro amplía.`; return; }
       const sinPrecio = this.items.find((i) => !(Number(i.precio_unitario) > 0));
@@ -256,15 +270,16 @@ export default {
           ...this.form,
           fecha_contrato: this.form.fecha_contrato || null,
           fecha_inicio: this.form.fecha_inicio || null,
-          items: this.items.map(({ _k, creado_en_certificado_id, ...it }) => it),
+          // En casa central los ítems nacen en cada certificado: no se mandan.
+          items: this.casaCentral ? [] : this.items.map(({ _k, creado_en_certificado_id, ...it }) => it),
         };
         if (this.editando) {
           await api.put(`/obras/${this.obraId}/subcontratos/${this.subId}`, cuerpo);
-          this.toast.success("Orden de compra actualizada");
+          this.toast.success(this.casaCentral ? "Contratista actualizado" : "Orden de compra actualizada");
           this.$router.push({ name: "DetalleSubcontrato", params: { obraId: this.obraId, subId: this.subId } });
         } else {
           const { data } = await api.post(`/obras/${this.obraId}/subcontratos`, cuerpo);
-          this.toast.success("Orden de compra creada");
+          this.toast.success(this.casaCentral ? "Contratista creado" : "Orden de compra creada");
           this.$router.push({ name: "DetalleSubcontrato", params: { obraId: this.obraId, subId: data.id } });
         }
       } catch (e) {

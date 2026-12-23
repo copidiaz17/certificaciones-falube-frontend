@@ -3,16 +3,21 @@
     <header class="sc-cabecera">
       <div>
         <p class="sc-eyebrow">{{ obraNombre || "Obra" }}</p>
-        <h2 class="sc-titulo">Subcontratistas</h2>
-        <p class="sc-bajada">
+        <h2 class="sc-titulo">{{ casaCentral ? "Contratistas de casa central" : "Subcontratistas" }}</h2>
+        <p v-if="casaCentral" class="sc-bajada">
+          Trabajos en la oficina, sin pliego ni presupuesto: se hace el trabajo y se paga. Cada contratista se
+          carga con sus datos, y cada certificado se arma con los ítems del glosario, con su cantidad y su precio.
+        </p>
+        <p v-else class="sc-bajada">
           Cada subcontratista tiene su orden de compra, su plan de trabajo y sus certificados.
           Es un circuito aparte: no se mezcla con la planificación, el avance ni la certificación de la obra.
         </p>
       </div>
       <div class="sc-acciones">
-        <button class="sc-btn sc-btn-sec" @click="$router.push({ name: 'ObraDetalle', params: { obraId } })">← Volver a la obra</button>
+        <!-- La casa central no tiene pantalla de obra: no hay a dónde volver. -->
+        <button v-if="!casaCentral" class="sc-btn sc-btn-sec" @click="$router.push({ name: 'ObraDetalle', params: { obraId } })">← Volver a la obra</button>
         <button v-if="authStore.canModify" class="sc-btn sc-btn-primario" @click="$router.push({ name: 'NuevoSubcontrato', params: { obraId } })">
-          ➕ Nueva orden de compra
+          {{ casaCentral ? "➕ Nuevo contratista" : "➕ Nueva orden de compra" }}
         </button>
       </div>
     </header>
@@ -21,9 +26,9 @@
     <div v-else-if="error" class="sc-error">{{ error }}</div>
 
     <div v-else-if="!subs.length" class="sc-panel sc-vacio">
-      <p>Esta obra todavía no tiene subcontratistas cargados.</p>
+      <p>{{ casaCentral ? "Todavía no hay contratistas de casa central." : "Esta obra todavía no tiene subcontratistas cargados." }}</p>
       <button v-if="authStore.canModify" class="sc-btn sc-btn-primario" @click="$router.push({ name: 'NuevoSubcontrato', params: { obraId } })">
-        Cargar la primera orden de compra
+        {{ casaCentral ? "Cargar el primer contratista" : "Cargar la primera orden de compra" }}
       </button>
     </div>
 
@@ -33,14 +38,27 @@
           <div>
             <h3 class="nombre">{{ s.subcontratista }}</h3>
             <p class="dato">
-              <span v-if="s.numero_oc">OC N° {{ s.numero_oc }} · </span>
-              {{ s.items }} ítems · certificación {{ s.periodicidad }}
+              <template v-if="casaCentral">
+                <span v-if="s.cuit">CUIT {{ s.cuit }} · </span>certificación {{ s.periodicidad }}
+              </template>
+              <template v-else>
+                <span v-if="s.numero_oc">OC N° {{ s.numero_oc }} · </span>
+                {{ s.items }} ítems · certificación {{ s.periodicidad }}
+              </template>
             </p>
           </div>
           <span class="sc-chip" :class="`sc-chip-${s.estado}`">{{ ESTADOS[s.estado] }}</span>
         </div>
 
-        <div class="avance">
+        <!-- Sin presupuesto no hay avance que medir: en casa central, lo certificado y lo pagado. -->
+        <dl v-if="casaCentral" class="numeros">
+          <div><dt>Certificado</dt><dd>{{ monto(s.totales.certificado) }}</dd></div>
+          <div><dt>Pagado</dt><dd>{{ monto(s.totales.pagado) }}</dd></div>
+          <div v-if="s.totales.falta_pagar > 0.005" class="exced"><dt>Falta pagar</dt><dd>{{ monto(s.totales.falta_pagar) }}</dd></div>
+          <div v-if="s.totales.anticipos_sin_descontar > 0.005" class="exced"><dt>Anticipo sin descontar</dt><dd>{{ monto(s.totales.anticipos_sin_descontar) }}</dd></div>
+        </dl>
+
+        <div v-if="!casaCentral" class="avance">
           <div class="avance-texto">
             <strong>{{ pct(s.totales.avance) }}</strong> ejecutado
             <span class="sc-muted">de lo acordado</span>
@@ -50,7 +68,7 @@
           </div>
         </div>
 
-        <dl class="numeros">
+        <dl v-if="!casaCentral" class="numeros">
           <div><dt>Acordado</dt><dd>{{ monto(s.totales.contrato) }}</dd></div>
           <div><dt>Certificado</dt><dd>{{ monto(s.totales.certificado) }}</dd></div>
           <div><dt>Pendiente</dt><dd>{{ monto(s.totales.pendiente) }}</dd></div>
@@ -80,7 +98,7 @@ export default {
   props: ["obraId"],
   setup() { return { authStore: useAuthStore() }; },
   data() {
-    return { subs: [], obraNombre: "", cargando: true, error: "", ESTADOS };
+    return { subs: [], obraNombre: "", casaCentral: false, cargando: true, error: "", ESTADOS };
   },
   async mounted() {
     try {
@@ -89,6 +107,7 @@ export default {
         api.get(`/obras/${this.obraId}/subcontratos`),
       ]);
       this.obraNombre = obra.data?.nombre || "";
+      this.casaCentral = !!obra.data?.es_casa_central;
       this.subs = lista.data || [];
     } catch (e) {
       this.error = e.response?.data?.message || "No se pudieron cargar los subcontratos.";

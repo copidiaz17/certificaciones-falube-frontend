@@ -6,14 +6,14 @@
     <template v-else>
       <header class="sc-cabecera">
         <div>
-          <p class="sc-eyebrow">Presupuesto y certificación · {{ obraNombre }}</p>
+          <p class="sc-eyebrow">{{ casaCentral ? "Certificación" : "Presupuesto y certificación" }} · {{ obraNombre }}</p>
           <h2 class="sc-titulo">
             Certificado N° {{ cert.numero }}
             <span v-if="cert.anulado" class="sc-chip sc-chip-anulado">anulado</span>
             <span v-else-if="!editable" class="sc-chip sc-chip-finalizado">solo lectura</span>
           </h2>
           <p class="sc-bajada">
-            Subcontratista: <strong>{{ sub.subcontratista }}</strong>
+            {{ casaCentral ? "Contratista" : "Subcontratista" }}: <strong>{{ sub.subcontratista }}</strong>
             <span v-if="sub.numero_oc"> · OC N° {{ sub.numero_oc }}</span>
           </p>
           <p v-if="cargadoPor || corregido" class="sc-bajada autores">
@@ -38,7 +38,7 @@
         <div class="sc-campo obs"><label>Observaciones</label><input v-model="cert.observaciones" class="sc-input" :disabled="!editable" /></div>
       </section>
 
-      <p v-if="actualizaciones.length" class="nota-precios">
+      <p v-if="actualizaciones.length && !casaCentral" class="nota-precios">
         <template v-if="rige">
           Va con los precios de la <strong>actualización N° {{ rige.numero }}</strong>, que rigen desde el
           {{ fecha(rige.fecha_vigencia) }}<span v-if="rige.motivo"> ({{ rige.motivo }})</span>: cada certificado
@@ -52,12 +52,66 @@
 
       <!-- Se corrige cualquiera: el "anterior" de los siguientes se calcula, no
            se copia, así que se acomoda solo. -->
-      <p v-if="editable && cert.id && !esUltimo" class="sc-aviso no-imprimir">
+      <p v-if="editable && cert.id && !esUltimo && !casaCentral" class="sc-aviso no-imprimir">
         No es el último certificado. Al corregirlo se recalculan el «anterior» y el acumulado de los
         certificados siguientes; lo certificado en cada uno de ellos no cambia.
       </p>
 
-      <div class="sc-tabla-wrap tabla-planilla">
+      <!-- Casa central: sin pliego ni presupuesto, el certificado son los
+           trabajos hechos, cada uno un ítem del glosario con cantidad y precio. -->
+      <template v-if="casaCentral">
+        <div class="sc-tabla-wrap">
+          <table class="sc-tabla">
+            <thead>
+              <tr>
+                <th>N°</th><th>Trabajo (del glosario)</th><th>Un.</th>
+                <th class="num">Cantidad</th><th class="num">P. unit.</th><th class="num">Importe</th>
+                <th v-if="editable" class="no-imprimir"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!lineas.length"><td :colspan="editable ? 7 : 6" class="sc-vacio">Agregá los trabajos hechos.</td></tr>
+              <tr v-for="(l, i) in lineas" :key="l.k">
+                <td>{{ i + 1 }}</td>
+                <td class="desc">
+                  <template v-if="editable">
+                    <input v-model="l.texto" list="glosario-items" class="sc-input ancho" placeholder="Buscá el trabajo en el glosario…" @change="tomarDelGlosario(l)" />
+                    <span v-if="l.texto.trim() && !itemDe(l)" class="no-esta">
+                      No está en el glosario.
+                      <button class="sc-btn sc-btn-sec sc-btn-mini" @click="agregarAlGlosario(l)">+ Agregarlo</button>
+                    </span>
+                  </template>
+                  <span v-else>{{ l.texto }}</span>
+                </td>
+                <td>{{ unidadDe(l) }}</td>
+                <td class="num">
+                  <input v-if="editable" type="number" min="0" step="0.01" v-model.number="l.cantidad" class="sc-celda" />
+                  <span v-else>{{ num(l.cantidad, 4) }}</span>
+                </td>
+                <td class="num">
+                  <input v-if="editable" type="number" min="0" step="0.01" v-model.number="l.precio_unitario" class="sc-celda precio-cc" />
+                  <span v-else>{{ monto(l.precio_unitario) }}</span>
+                </td>
+                <td class="num">{{ monto(importeDe(l)) }}</td>
+                <td v-if="editable" class="no-imprimir">
+                  <button class="sc-btn sc-btn-peligro sc-btn-mini" @click="lineas.splice(i, 1)">✕</button>
+                </td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr><td colspan="5" class="num">Total del período</td><td class="num">{{ monto(totales.actual) }}</td><td v-if="editable" class="no-imprimir"></td></tr>
+            </tfoot>
+          </table>
+          <datalist id="glosario-items">
+            <option v-for="g in glosario" :key="g.id" :value="g.nombre">{{ g.unidadMedida }}</option>
+          </datalist>
+        </div>
+        <div v-if="editable" class="no-imprimir agregar-linea">
+          <button class="sc-btn sc-btn-sec sc-btn-mini" @click="agregarLinea">+ Agregar trabajo</button>
+        </div>
+      </template>
+
+      <div v-else class="sc-tabla-wrap tabla-planilla">
         <table class="sc-tabla">
           <thead>
             <tr>
@@ -163,6 +217,11 @@
               <td class="desc">
                 <input v-model="n.descripcion" class="sc-input ancho" placeholder="Qué se hizo *" />
                 <span class="sc-chip sc-chip-nuevo">{{ CLASES.nuevo }}</span>
+                <!-- Cargarlo de nuevo lo deja repetido: lo de más va en su renglón. -->
+                <span v-if="yaEnLaOC(n)" class="ya-esta no-imprimir">
+                  «{{ yaEnLaOC(n).descripcion }}» ya está en la orden de compra: si es más cantidad, cargala en su renglón,
+                  arriba. Lo que pase de lo acordado queda como «mayor cantidad».
+                </span>
                 <button class="sc-btn sc-btn-peligro sc-btn-mini no-imprimir" @click="nuevos.splice(i, 1)">✕</button>
               </td>
               <td><input v-model="n.unidad" class="sc-input chico" placeholder="un." /></td>
@@ -182,6 +241,10 @@
             <tr v-if="editable" class="no-imprimir">
               <td colspan="15">
                 <button class="sc-btn sc-btn-sec sc-btn-mini" @click="agregarNuevo">+ Ítem nuevo (no está en la OC)</button>
+                <span class="sc-muted ayuda-nuevo">
+                  ¿Es más cantidad de un ítem que ya está, aunque sea uno nuevo de un certificado anterior? No lo agregues:
+                  cargá la cantidad en su renglón. Lo que pase de lo acordado queda como «mayor cantidad».
+                </span>
               </td>
             </tr>
           </tbody>
@@ -237,7 +300,7 @@
             <div><dt>Certificado de este período</dt><dd>{{ monto(totales.actual) }}</dd></div>
             <div><dt>(−) Descuentos</dt><dd>{{ monto(totalDescuentos) }}</dd></div>
             <div class="total" :class="{ 'sc-malo': aPagar < 0 }"><dt>Total a pagar</dt><dd>{{ monto(aPagar) }}</dd></div>
-            <div class="chico"><dt>Avance acumulado de lo acordado</dt><dd>{{ pct(totales.avance) }}</dd></div>
+            <div v-if="!casaCentral" class="chico"><dt>Avance acumulado de lo acordado</dt><dd>{{ pct(totales.avance) }}</dd></div>
           </dl>
         </section>
       </div>
@@ -337,6 +400,8 @@ export default {
       pagos: [], anticipos: { total: 0, descontado_otros: 0, lista: [] },
       aPagarGuardado: 0,   // el total a pagar tal como está guardado: contra eso se paga
       formPago: false, pagoEditando: null,
+      // Casa central: los renglones del certificado y el glosario de donde salen.
+      casaCentral: false, lineas: [], glosario: [],
       CLASES, TIPOS_DESCUENTO,
     };
   },
@@ -355,6 +420,11 @@ export default {
     },
     totalDescuentos() { return r2(this.descuentos.reduce((s, d) => s + Number(d.importe || 0), 0)); },
     totales() {
+      // En casa central no hay nada acordado: el certificado es lo que se hizo.
+      if (this.casaCentral) {
+        const hecho = r2(this.lineas.reduce((s, l) => s + this.importeDe(l), 0));
+        return { contrato: hecho, anterior: 0, actual: hecho, acumulado: hecho, pendiente: 0, avance: 100 };
+      }
       let contrato = 0, anterior = 0, actual = 0, pendiente = 0;
       for (const f of this.filas) {
         const { principal, deMas } = this.c(f);
@@ -392,8 +462,11 @@ export default {
       return { texto: "sin pagar", clase: "sc-chip-anulado" };
     },
     puedePagar() { return this.authStore.canModify && this.sub.estado !== "anulado"; },
+    glosarioPorNombre() { return new Map(this.glosario.map((g) => [String(g.nombre).trim().toLowerCase(), g])); },
+    glosarioPorId() { return new Map(this.glosario.map((g) => [g.id, g])); },
     // Lo que el servidor va a pedir confirmar, anticipado en pantalla.
     extras() {
+      if (this.casaCentral) return [];
       const lista = this.deMasVirtuales
         .filter((v) => v.d.cantidad.actual > 0.00005 || (!this.cert.id && v.d.cantidad.acumulado > 0.00005))
         .map((v) => ({ texto: `${v.f.descripcion}: ${num(v.d.cantidad.acumulado, 4)} ${v.f.unidad || ""} más de lo contratado` }));
@@ -423,6 +496,17 @@ export default {
       this.hastaOriginal = data.certificado.hasta;
       this.descuentos = data.descuentos.map((d) => ({ ...d }));
       this.tomarPagos(data);
+      this.casaCentral = !!data.casa_central;
+      if (this.casaCentral) {
+        this.lineas = (data.lineas || []).map((l) => ({
+          k: ++claveNueva, texto: l.descripcion || "", original: l.descripcion || "", item_general_id: l.item_general_id,
+          unidad: l.unidad || "", cantidad: l.cantidad, precio_unitario: l.precio_unitario,
+        }));
+        if (this.editable) {
+          this.glosario = (await api.get("/catalogo")).data || [];
+          if (!this.lineas.length) this.agregarLinea();
+        }
+      }
       const actual = {};
       for (const f of data.filas) if (f.actual.cantidad) actual[f.id] = f.actual.cantidad;
       this.actual = actual;
@@ -434,6 +518,42 @@ export default {
   },
   methods: {
     monto, num, pct, fecha, detallePago,
+    // ── Casa central ─────────────────────────────────────────────────────
+    // Cada renglón es un ítem del glosario: se busca escribiendo, y si el
+    // trabajo no está se agrega al glosario desde acá.
+    agregarLinea() {
+      this.lineas.push({ k: ++claveNueva, texto: "", original: "", item_general_id: null, unidad: "", cantidad: null, precio_unitario: null });
+    },
+    // El ítem del glosario de un renglón: por el nombre escrito, o el que ya
+    // tenía si no se tocó (aunque después le hayan cambiado el nombre al ítem).
+    itemDe(l) {
+      const t = String(l.texto || "").trim();
+      if (!t) return null;
+      if (l.item_general_id && t === l.original) return this.glosarioPorId.get(l.item_general_id) || { id: l.item_general_id, nombre: t, unidadMedida: l.unidad };
+      return this.glosarioPorNombre.get(t.toLowerCase()) || null;
+    },
+    unidadDe(l) { return this.itemDe(l)?.unidadMedida || l.unidad || ""; },
+    importeDe(l) { return r2(Number(l.cantidad || 0) * Number(l.precio_unitario || 0)); },
+    tomarDelGlosario(l) {
+      const g = this.itemDe(l);
+      if (g) { l.texto = g.nombre; l.item_general_id = g.id; l.original = g.nombre; l.unidad = g.unidadMedida; }
+    },
+    async agregarAlGlosario(l) {
+      const nombre = String(l.texto || "").trim();
+      const unidad = window.prompt(`¿En qué unidad se mide «${nombre}»? (m2, m3, ml, un, gl, jornal…)`);
+      if (!unidad || !unidad.trim()) return;
+      try {
+        const { data } = await api.post("/catalogo", { nombre, unidadMedida: unidad.trim() });
+        this.glosario.push(data);
+        this.tomarDelGlosario(l);
+        this.toast.success(`«${nombre}» agregado al glosario`);
+      } catch (e) {
+        // Si ya estaba (escrito con otras mayúsculas), se vuelve a traer el glosario.
+        this.glosario = (await api.get("/catalogo")).data || this.glosario;
+        this.tomarDelGlosario(l);
+        if (!this.itemDe(l)) this.toast.error(e.response?.data?.message || "No se pudo agregar al glosario.");
+      }
+    },
     tomarPagos(data) {
       this.pagos = data.pagos || [];
       this.anticipos = data.anticipos || { total: 0, descontado_otros: 0, lista: [] };
@@ -499,6 +619,12 @@ export default {
       const total = this.totalDe(f);
       return { principal, deMas, pctAcum: total ? r2((acum / total) * 100) : 0 };
     },
+    // El renglón de la OC que se llama igual que un ítem nuevo que se está cargando.
+    yaEnLaOC(n) {
+      const nombre = (t) => String(t || "").trim().replace(/\s+/g, " ").toLowerCase();
+      const buscado = nombre(n.descripcion);
+      return buscado ? this.filas.find((f) => nombre(f.descripcion) === buscado) || null : null;
+    },
     totalNuevo(n) { return r2(Number(n.cantidad || 0) * Number(n.precio_unitario || 0)); },
     agregarNuevo() {
       this.nuevos.push({ clave: `n${++claveNueva}`, numero: "", descripcion: "", unidad: "", cantidad: 1, precio_unitario: 0 });
@@ -509,6 +635,37 @@ export default {
     // documento que se le entrega al contratista, armado con lo que muestra la
     // planilla (si se está corrigiendo, con lo corregido).
     async imprimir() {
+      // Casa central: los trabajos hechos, sin acordado ni acumulado.
+      if (this.casaCentral) {
+        this.armandoPdf = true;
+        try {
+          await descargarPdfCertificado({
+            obra: this.obraNombre, sub: this.sub, cert: this.cert, precios: null, secciones: [],
+            simple: true,
+            lineas: this.lineasConTexto().map((l) => ({
+              descripcion: this.itemDe(l)?.nombre || l.texto, unidad: this.unidadDe(l),
+              cantidad: l.cantidad, precio: l.precio_unitario, importe: this.importeDe(l),
+            })),
+            totales: this.totales,
+            descuentos: this.descuentos
+              .filter((x) => Number(x.importe) > 0)
+              .map((x) => ({ etiqueta: TIPOS_DESCUENTO[x.tipo] + (x.concepto ? ` - ${x.concepto}` : ""), importe: x.importe })),
+            aPagar: this.aPagar,
+            pagos: this.pagos.map((p) => ({ fecha: p.fecha, detalle: detallePago(p), importe: p.importe })),
+            pagado: this.pagado,
+            faltaPagar: r2(Math.max(0, this.aPagar - this.pagado)),
+            anticipoSinDescontar: this.anticipoSinDescontar,
+            omitidos: 0,
+            borrador: !this.cert.id,
+          });
+        } catch (e) {
+          this.toast.error("No se pudo armar el PDF.");
+          console.error(e);
+        } finally {
+          this.armandoPdf = false;
+        }
+        return;
+      }
       const fila = (f, extra = {}) => {
         const { principal } = this.c(f);
         return {
@@ -577,6 +734,16 @@ export default {
       }
     },
     cuerpo(confirmar) {
+      if (this.casaCentral) {
+        return {
+          desde: this.cert.desde, hasta: this.cert.hasta, fecha: this.cert.fecha || null,
+          observaciones: this.cert.observaciones || null,
+          lineas: this.lineasConTexto().map((l) => ({
+            item_general_id: this.itemDe(l)?.id || null, cantidad: Number(l.cantidad || 0), precio_unitario: Number(l.precio_unitario || 0),
+          })),
+          descuentos: this.descuentos.filter((d) => Number(d.importe) > 0),
+        };
+      }
       return {
         desde: this.cert.desde, hasta: this.cert.hasta, fecha: this.cert.fecha || null,
         observaciones: this.cert.observaciones || null,
@@ -595,8 +762,21 @@ export default {
         ? api.put(`/obras/${this.obraId}/subcontratos/${this.subId}/certificados/${this.cert.id}`, cuerpo)
         : api.post(`/obras/${this.obraId}/subcontratos/${this.subId}/certificados`, cuerpo);
     },
+    lineasConTexto() { return this.lineas.filter((l) => String(l.texto || "").trim()); },
     async guardar() {
       this.error = "";
+      if (this.casaCentral) {
+        // Lo que el servidor rechazaría, dicho antes y con el nombre del renglón.
+        const suelto = this.lineasConTexto().find((l) => !this.itemDe(l));
+        if (suelto) { this.error = `«${suelto.texto.trim()}» no está en el glosario: elegilo de la lista o agregalo con «+ Agregarlo».`; return; }
+        const sinPrecio = this.lineasConTexto().find((l) => !(Number(l.precio_unitario) > 0));
+        if (sinPrecio && !window.confirm(`«${sinPrecio.texto.trim()}» tiene precio 0. ¿Guardar igual?`)) return;
+      }
+      const repetido = this.nuevos.find((n) => n.descripcion.trim() && this.yaEnLaOC(n));
+      if (repetido && !window.confirm(
+        `«${repetido.descripcion.trim()}» ya está en la orden de compra. Si es más cantidad, cargala en su renglón ` +
+        "(lo que pase de lo acordado queda como «mayor cantidad»).\n\n¿Cargarlo igual como un ítem nuevo, aparte?"
+      )) return;
       const nuevoSinPrecio = this.nuevos.find((n) => n.descripcion.trim() && !(Number(n.precio_unitario) > 0));
       if (nuevoSinPrecio && !window.confirm(`"${nuevoSinPrecio.descripcion}" tiene precio 0. ¿Guardar igual?`)) return;
 
@@ -669,6 +849,12 @@ export default {
 /* Solo las casillas: como clase suelta también angostaba a 80px el "Sin
    descuentos" y el "Avance acumulado" del resumen. */
 input.chico { width: 80px; font-size: 0.8rem; }
+.ya-esta { display: block; margin-top: 4px; font-size: 0.76rem; color: #fdba74; white-space: normal; }
+.ayuda-nuevo { display: block; margin-top: 6px; max-width: 760px; font-size: 0.78rem; white-space: normal; }
+.no-esta { display: block; margin-top: 4px; font-size: 0.76rem; color: #fdba74; }
+.no-esta .sc-btn { margin-left: 6px; }
+.agregar-linea { margin: 8px 0 4px; }
+.precio-cc { width: 120px; }
 .ancho { width: 100%; min-width: 220px; }
 .pie { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; margin-top: 16px; }
 .descuento { display: grid; grid-template-columns: 170px 1fr 140px auto; gap: 8px; margin-bottom: 8px; }

@@ -40,6 +40,8 @@ const fmtFecha = (f) => {
  * @param d.pagado      lo pagado; `d.faltaPagar`, lo que falta
  * @param d.anticipoSinDescontar  anticipos del subcontratista que todavía no se descontaron
  * @param d.omitidos    cuántos ítems sin nada certificado no se muestran
+ * @param d.simple      casa central: sin acordado ni acumulado; los trabajos van en `d.lineas`
+ * @param d.lineas      [{ descripcion, unidad, cantidad, precio, importe }] (solo con `simple`)
  * @param d.borrador    true si todavía no se emitió
  */
 export async function descargarPdfCertificado(d) {
@@ -68,7 +70,7 @@ export async function descargarPdfCertificado(d) {
   doc.text(EMPRESA.ciudad, xTexto, 26);
 
   doc.setFont("helvetica", "bold").setFontSize(15).setTextColor(30);
-  doc.text("CERTIFICADO DE SUBCONTRATISTA", W - M, 15, { align: "right" });
+  doc.text(d.simple ? "CERTIFICADO DE CONTRATISTA" : "CERTIFICADO DE SUBCONTRATISTA", W - M, 15, { align: "right" });
   doc.setFontSize(20).setTextColor(...color);
   doc.text(`N° ${d.cert.numero}`, W - M, 24, { align: "right" });
 
@@ -83,9 +85,10 @@ export async function descargarPdfCertificado(d) {
     doc.text(plano(valor || "-"), x, y + 5);
   };
   const col = (W - 2 * M) / 4;
-  dato("Subcontratista", d.sub.subcontratista, M, 40);
+  dato(d.simple ? "Contratista" : "Subcontratista", d.sub.subcontratista, M, 40);
   dato("CUIT", d.sub.cuit, M + col, 40);
-  dato("Orden de compra", d.sub.numero_oc ? `N° ${d.sub.numero_oc}` : null, M + 2 * col, 40);
+  // La casa central no tiene orden de compra.
+  if (!d.simple) dato("Orden de compra", d.sub.numero_oc ? `N° ${d.sub.numero_oc}` : null, M + 2 * col, 40);
   dato("Fecha de emisión", fmtFecha(d.cert.fecha), M + 3 * col, 40);
   dato("Período", `del ${fmtFecha(d.cert.desde)} al ${fmtFecha(d.cert.hasta)}`, M, 52);
   if (d.precios) dato("Precios", d.precios, M + col, 52);
@@ -119,7 +122,27 @@ export async function descargarPdfCertificado(d) {
     }
   }
   const t = d.totales;
-  autoTable(doc, {
+  // Casa central: sin pliego ni presupuesto, el certificado son los trabajos
+  // hechos, cada uno con su cantidad, su precio y su importe.
+  if (d.simple) {
+    autoTable(doc, {
+      startY: 62,
+      margin: { left: M, right: M },
+      theme: "grid",
+      head: [["N°", "Trabajo", "Un.", "Cantidad", "P. unitario", "Importe"]],
+      body: (d.lineas || []).map((l, i) => [
+        String(i + 1), plano(l.descripcion), l.unidad || "", fmtNum(l.cantidad, 4), fmtMonto(l.precio), fmtMonto(l.importe),
+      ]),
+      foot: [[{ content: "TOTAL DEL PERÍODO", colSpan: 5, styles: { halign: "right" } }, fmtMonto(t.actual)]],
+      styles: { fontSize: 9, cellPadding: 1.8, lineColor: [210, 210, 210], lineWidth: 0.1, valign: "middle", textColor: 30 },
+      headStyles: { fillColor: color, textColor: 255, fontStyle: "bold", halign: "center" },
+      footStyles: { fillColor: [245, 245, 245], textColor: 20, fontStyle: "bold", halign: "right" },
+      columnStyles: {
+        0: { cellWidth: 12, halign: "center" }, 2: { cellWidth: 16, halign: "center" },
+        3: { cellWidth: 28, halign: "right" }, 4: { cellWidth: 36, halign: "right" }, 5: { cellWidth: 40, halign: "right", fontStyle: "bold" },
+      },
+    });
+  } else autoTable(doc, {
     startY: 62,
     margin: { left: M, right: M },
     theme: "grid",
@@ -185,21 +208,27 @@ export async function descargarPdfCertificado(d) {
   });
   const yResumenFin = doc.lastAutoTable.finalY;
 
-  // Avance y observaciones, a la izquierda del resumen.
-  doc.setFont("helvetica", "bold").setFontSize(8).setTextColor(110);
-  doc.text("AVANCE ACUMULADO DE LO ACORDADO", M, y + 4);
-  doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(...color);
-  doc.text(fmtPct(t.avance), M, y + 12);
-  // Hasta dónde llega lo de la izquierda: sin observaciones no se reserva su
-  // lugar (con la sección del pago, las firmas pasaban solas a otra hoja).
-  let finIzquierda = y + 14;
+  // Avance y observaciones, a la izquierda del resumen. En casa central no hay
+  // nada acordado contra qué medir el avance.
+  let finIzquierda = y;
+  let yObs = y + 4;
+  if (!d.simple) {
+    doc.setFont("helvetica", "bold").setFontSize(8).setTextColor(110);
+    doc.text("AVANCE ACUMULADO DE LO ACORDADO", M, y + 4);
+    doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(...color);
+    doc.text(fmtPct(t.avance), M, y + 12);
+    // Hasta dónde llega lo de la izquierda: sin observaciones no se reserva su
+    // lugar (con la sección del pago, las firmas pasaban solas a otra hoja).
+    finIzquierda = y + 14;
+    yObs = y + 20;
+  }
   if (d.cert.observaciones) {
     doc.setFont("helvetica", "bold").setFontSize(8).setTextColor(110);
-    doc.text("OBSERVACIONES", M, y + 20);
+    doc.text("OBSERVACIONES", M, yObs);
     doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(40);
     const renglones = doc.splitTextToSize(plano(d.cert.observaciones), W - 3 * M - anchoResumen);
-    doc.text(renglones, M, y + 25);
-    finIzquierda = y + 25 + renglones.length * 4;
+    doc.text(renglones, M, yObs + 5);
+    finIzquierda = yObs + 5 + renglones.length * 4;
   }
 
   // ── Pago ───────────────────────────────────────────────────────────────
@@ -272,12 +301,12 @@ export async function descargarPdfCertificado(d) {
     doc.setPage(i);
     doc.setFont("helvetica", "normal").setFontSize(7).setTextColor(150);
     doc.text(
-      `${EMPRESA.nombre} · Certificado N° ${d.cert.numero} · ${d.sub.subcontratista || ""} · ${d.obra || ""}`,
+      plano(`${EMPRESA.nombre} · Certificado N° ${d.cert.numero} · ${d.sub.subcontratista || ""} · ${d.obra || ""}`),
       M, H - 6
     );
     doc.text(`Página ${i} de ${paginas}`, W - M, H - 6, { align: "right" });
   }
 
-  const nombre = String(d.sub.subcontratista || "subcontratista").replace(/[^\w]+/g, "_").replace(/^_|_$/g, "");
+  const nombre = String(d.sub.subcontratista || (d.simple ? "contratista" : "subcontratista")).replace(/[^\w]+/g, "_").replace(/^_|_$/g, "");
   doc.save(`certificado_${d.cert.numero}_${nombre}.pdf`);
 }
